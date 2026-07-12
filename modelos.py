@@ -38,10 +38,11 @@ class Usuario:
     def __repr__(self): return f"Usuario(id={self.id_usuario}, usuario='{self.usuario}')"
 
 class Venta:
-    def __init__(self, id_cliente: int, id_usuario: int, fecha, total: float, id_venta: int = None):
+    def __init__(self, id_cliente: int, id_usuario: int, id_reloj: int, fecha, total: float, id_venta: int = None):
         self.id_venta = id_venta
         self.id_cliente = id_cliente
         self.id_usuario = id_usuario
+        self.id_reloj = id_reloj          
         self.fecha = fecha
         self.total = total
 

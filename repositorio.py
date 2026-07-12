@@ -1,6 +1,7 @@
 # repositorio.py
-# Capa de acceso a datos: CRUD para 7 tablas
-# Productos ahora tiene 3 FK: categorias, proveedores y usuarios
+# Capa de acceso a datos: CRUD para 4 tablas (clientes, relojes, usuarios, ventas)
+# Ventas tiene 3 llaves foráneas: id_cliente, id_usuario, id_reloj
+# Maneja excepciones personalizadas para errores de integridad referencial
 
 from abc import ABC, abstractmethod
 import pymysql
@@ -10,6 +11,13 @@ from configuracion import (
     TABLA_CLIENTES, TABLA_RELOJES, TABLA_USUARIOS, TABLA_VENTAS
 )
 from modelos import Cliente, Reloj, Usuario, Venta
+# Importamos las excepciones personalizadas (debes tener el archivo excepciones_repositorio.py)
+from excepciones_repositorio import (
+    ClaveForaneaInvalidaError,
+    RegistroEnUsoError,
+    ConexionFallidaError
+)
+
 
 # ─── CLASE BASE ───
 class RepositorioBaseMySQL(ABC):
@@ -24,6 +32,7 @@ class RepositorioBaseMySQL(ABC):
             print(f"✅ {self.__class__.__name__}: conexión exitosa.")
         except Error as e:
             print(f"❌ {self.__class__.__name__}: error al conectar: {e}")
+            raise ConexionFallidaError(str(e))
 
     @abstractmethod
     def _crear_tabla(self):
@@ -33,6 +42,7 @@ class RepositorioBaseMySQL(ABC):
         if self._conexion and self._conexion.open:
             self._conexion.close()
             print(f"🔌 {self.__class__.__name__}: conexión cerrada.")
+
 
 # ─── CLIENTES ───
 class IRepositorioCliente(ABC):
@@ -51,6 +61,7 @@ class IRepositorioCliente(ABC):
     @abstractmethod
     def eliminar(self, id_cliente: int) -> bool:
         pass
+
 
 class RepositorioClienteMySQL(RepositorioBaseMySQL, IRepositorioCliente):
     def _crear_tabla(self):
@@ -126,8 +137,11 @@ class RepositorioClienteMySQL(RepositorioBaseMySQL, IRepositorioCliente):
             print(f"✅ Cliente ID {id_cliente} eliminado.")
             return True
         except Error as e:
-            print(f"❌ Error al eliminar cliente: {e}")
+            if e.args[0] == 1451:
+                raise RegistroEnUsoError("cliente", id_cliente)  # o "reloj" o "usuario"
+            print(f"❌ Error al eliminar: {e}")
             return False
+
 
 # ─── RELOJES ───
 class IRepositorioReloj(ABC):
@@ -146,6 +160,7 @@ class IRepositorioReloj(ABC):
     @abstractmethod
     def eliminar(self, id_reloj: int) -> bool:
         pass
+
 
 class RepositorioRelojMySQL(RepositorioBaseMySQL, IRepositorioReloj):
     def _crear_tabla(self):
@@ -221,8 +236,11 @@ class RepositorioRelojMySQL(RepositorioBaseMySQL, IRepositorioReloj):
             print(f"✅ Reloj ID {id_reloj} eliminado.")
             return True
         except Error as e:
-            print(f"❌ Error al eliminar reloj: {e}")
+            if e.args[0] == 1451:
+                raise RegistroEnUsoError("reloj", id_reloj)  # o "reloj" o "usuario"
+            print(f"❌ Error al eliminar: {e}")
             return False
+
 
 # ─── USUARIOS ───
 class IRepositorioUsuario(ABC):
@@ -241,6 +259,7 @@ class IRepositorioUsuario(ABC):
     @abstractmethod
     def eliminar(self, id_usuario: int) -> bool:
         pass
+
 
 class RepositorioUsuarioMySQL(RepositorioBaseMySQL, IRepositorioUsuario):
     def _crear_tabla(self):
@@ -316,8 +335,11 @@ class RepositorioUsuarioMySQL(RepositorioBaseMySQL, IRepositorioUsuario):
             print(f"✅ Usuario ID {id_usuario} eliminado.")
             return True
         except Error as e:
-            print(f"❌ Error al eliminar usuario: {e}")
+            if e.args[0] == 1451:
+                raise RegistroEnUsoError("usuario", id_usuario)  # o "reloj" o "usuario"
+            print(f"❌ Error al eliminar: {e}")
             return False
+
 
 # ─── VENTAS ───
 class IRepositorioVenta(ABC):
@@ -337,6 +359,7 @@ class IRepositorioVenta(ABC):
     def eliminar(self, id_venta: int) -> bool:
         pass
 
+
 class RepositorioVentaMySQL(RepositorioBaseMySQL, IRepositorioVenta):
     def _crear_tabla(self):
         if not self._conexion:
@@ -346,10 +369,12 @@ class RepositorioVentaMySQL(RepositorioBaseMySQL, IRepositorioVenta):
                 id_venta INT AUTO_INCREMENT PRIMARY KEY,
                 id_cliente INT NOT NULL,
                 id_usuario INT NOT NULL,
+                id_reloj INT NOT NULL,
                 fecha DATETIME NOT NULL,
                 total DECIMAL(10,2) NOT NULL,
                 FOREIGN KEY (id_cliente) REFERENCES {TABLA_CLIENTES}(id_cliente) ON DELETE RESTRICT,
-                FOREIGN KEY (id_usuario) REFERENCES {TABLA_USUARIOS}(id_usuario) ON DELETE RESTRICT
+                FOREIGN KEY (id_usuario) REFERENCES {TABLA_USUARIOS}(id_usuario) ON DELETE RESTRICT,
+                FOREIGN KEY (id_reloj)   REFERENCES {TABLA_RELOJES}(id_reloj) ON DELETE RESTRICT
             ) ENGINE=InnoDB
         """
         try:
@@ -358,32 +383,69 @@ class RepositorioVentaMySQL(RepositorioBaseMySQL, IRepositorioVenta):
             self._conexion.commit()
             print(f"✅ Tabla '{TABLA_VENTAS}' lista.")
         except Error as e:
-            print(f"❌ Error al crear tabla '{TABLA_VENTAS}': {e}")
-
+            if e.args[0] == 1452:
+                raise ClaveForaneaInvalidaError(f"cliente, usuario o reloj no existen ({e})")
+            print(f"❌ Error al crear venta: {e}")
+            return False  
+        
     def crear(self, venta: Venta) -> bool:
         if not self._conexion:
             return False
-        sql = f"INSERT INTO {TABLA_VENTAS} (id_cliente, id_usuario, fecha, total) VALUES (%s, %s, %s, %s)"
+        sql = f"INSERT INTO {TABLA_VENTAS} (id_cliente, id_usuario, id_reloj, fecha, total) VALUES (%s, %s, %s, %s, %s)"
         try:
             cursor = self._conexion.cursor()
-            cursor.execute(sql, (venta.id_cliente, venta.id_usuario, venta.fecha, venta.total))
+            cursor.execute(sql, (venta.id_cliente, venta.id_usuario, venta.id_reloj, venta.fecha, venta.total))
             self._conexion.commit()
             venta.id_venta = cursor.lastrowid
             print(f"✅ Venta #{venta.id_venta} creada.")
             return True
         except Error as e:
+            # Error 1452: Foreign key constraint fails (algún ID no existe)
+            if e.args[0] == 1452:
+                raise ClaveForaneaInvalidaError(f"cliente, usuario o reloj no existen ({e})")
             print(f"❌ Error al crear venta: {e}")
             return False
 
     def leer_todos(self) -> list:
+        """
+        Devuelve todas las ventas con los NOMBRES de cliente, usuario y reloj
+        mediante JOIN con las tres tablas padre.
+        Los nombres se asignan como atributos adicionales al objeto Venta.
+        """
         if not self._conexion:
             return []
-        sql = f"SELECT * FROM {TABLA_VENTAS} ORDER BY id_venta DESC"
+        sql = f"""
+            SELECT v.id_venta, v.id_cliente, v.id_usuario, v.id_reloj, v.fecha, v.total,
+                   c.nombre AS nombre_cliente,
+                   u.nombre AS nombre_usuario,
+                   r.modelo AS nombre_reloj
+            FROM {TABLA_VENTAS} v
+            JOIN {TABLA_CLIENTES} c ON v.id_cliente = c.id_cliente
+            JOIN {TABLA_USUARIOS} u ON v.id_usuario = u.id_usuario
+            JOIN {TABLA_RELOJES} r ON v.id_reloj = r.id_reloj
+            ORDER BY v.id_venta DESC
+        """
         try:
             cursor = self._conexion.cursor()
             cursor.execute(sql)
             filas = cursor.fetchall()
-            return [Venta(**f) for f in filas]
+            ventas = []
+            for f in filas:
+                # Creamos el objeto Venta con los campos básicos
+                venta = Venta(
+                    id_venta=f['id_venta'],
+                    id_cliente=f['id_cliente'],
+                    id_usuario=f['id_usuario'],
+                    id_reloj=f['id_reloj'],
+                    fecha=f['fecha'],
+                    total=float(f['total'])
+                )
+                # Asignamos los nombres como atributos adicionales (para mostrar en la interfaz)
+                venta.nombre_cliente = f['nombre_cliente']
+                venta.nombre_usuario = f['nombre_usuario']
+                venta.nombre_reloj = f['nombre_reloj']
+                ventas.append(venta)
+            return ventas
         except Error as e:
             print(f"❌ Error al leer ventas: {e}")
             return []
@@ -391,14 +453,27 @@ class RepositorioVentaMySQL(RepositorioBaseMySQL, IRepositorioVenta):
     def actualizar(self, venta: Venta) -> bool:
         if not self._conexion:
             return False
-        sql = f"UPDATE {TABLA_VENTAS} SET id_cliente=%s, id_usuario=%s, fecha=%s, total=%s WHERE id_venta=%s"
+        sql = f"""
+            UPDATE {TABLA_VENTAS}
+            SET id_cliente=%s, id_usuario=%s, id_reloj=%s, fecha=%s, total=%s
+            WHERE id_venta=%s
+        """
         try:
             cursor = self._conexion.cursor()
-            cursor.execute(sql, (venta.id_cliente, venta.id_usuario, venta.fecha, venta.total, venta.id_venta))
+            cursor.execute(sql, (
+                venta.id_cliente,
+                venta.id_usuario,
+                venta.id_reloj,
+                venta.fecha,
+                venta.total,
+                venta.id_venta
+            ))
             self._conexion.commit()
             print(f"✅ Venta #{venta.id_venta} actualizada.")
             return True
         except Error as e:
+            if e.args[0] == 1452:
+                raise ClaveForaneaInvalidaError(f"cliente, usuario o reloj no existen ({e})")
             print(f"❌ Error al actualizar venta: {e}")
             return False
 
@@ -415,4 +490,3 @@ class RepositorioVentaMySQL(RepositorioBaseMySQL, IRepositorioVenta):
         except Error as e:
             print(f"❌ Error al eliminar venta: {e}")
             return False
-

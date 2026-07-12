@@ -1,7 +1,7 @@
 # main.py
 # Interfaz gráfica con Flet (>= 0.80.0) - 4 pestañas
 # Adaptado a los modelos reales: Cliente, Reloj, Usuario, Venta
-# Práctica U4 - Relojería UTH
+# Práctica U4 - Relojería UTH (3 llaves foráneas)
 
 import flet as ft
 from datetime import datetime
@@ -12,6 +12,7 @@ from repositorio import (
     RepositorioUsuarioMySQL,
     RepositorioVentaMySQL
 )
+from excepciones_repositorio import ClaveForaneaInvalidaError, RegistroEnUsoError
 
 
 def main(page: ft.Page):
@@ -81,6 +82,10 @@ def main(page: ft.Page):
                     lbl_cli_estado.value = f"🗑️ '{c.nombre}' eliminado."
                     lbl_cli_estado.color = ft.Colors.ORANGE_700
                     actualizar_tabla_clientes()
+                except RegistroEnUsoError as ex:
+                    lbl_cli_estado.value = f"❌ {ex}"
+                    lbl_cli_estado.color = ft.Colors.RED_700
+                    page.update()
                 except Exception as ex:
                     lbl_cli_estado.value = f"❌ {ex}"
                     lbl_cli_estado.color = ft.Colors.RED_700
@@ -210,6 +215,10 @@ def main(page: ft.Page):
                     lbl_rel_estado.value = f"🗑️ '{r.modelo}' eliminado."
                     lbl_rel_estado.color = ft.Colors.ORANGE_700
                     actualizar_tabla_relojes()
+                except RegistroEnUsoError as ex:
+                    lbl_rel_estado.value = f"❌ {ex}"
+                    lbl_rel_estado.color = ft.Colors.RED_700
+                    page.update()
                 except Exception as ex:
                     lbl_rel_estado.value = f"❌ {ex}"
                     lbl_rel_estado.color = ft.Colors.RED_700
@@ -359,6 +368,10 @@ def main(page: ft.Page):
                     lbl_usr_estado.value = f"🗑️ '{u.nombre}' eliminado."
                     lbl_usr_estado.color = ft.Colors.ORANGE_700
                     actualizar_tabla_usuarios()
+                except RegistroEnUsoError as ex:
+                    lbl_usr_estado.value = f"❌ {ex}"
+                    lbl_usr_estado.color = ft.Colors.RED_700
+                    page.update()
                 except Exception as ex:
                     lbl_usr_estado.value = f"❌ {ex}"
                     lbl_usr_estado.color = ft.Colors.RED_700
@@ -435,7 +448,7 @@ def main(page: ft.Page):
     )
 
     # ====================================================
-    # PESTAÑA 4: VENTAS (con 2 FK: cliente y usuario)
+    # PESTAÑA 4: VENTAS (con 3 llaves foráneas)
     # ====================================================
     venta_editando = [None]
     txt_vent_total = ft.TextField(
@@ -455,6 +468,12 @@ def main(page: ft.Page):
         options=[],
         expand=True
     )
+    dd_reloj = ft.Dropdown(
+        label="Reloj",
+        hint_text="Selecciona un reloj",
+        options=[],
+        expand=True
+    )
 
     lbl_vent_estado = ft.Text("", size=14, color=ft.Colors.GREEN_700)
 
@@ -465,6 +484,7 @@ def main(page: ft.Page):
             ft.DataColumn(ft.Text("Fecha", weight=ft.FontWeight.BOLD)),
             ft.DataColumn(ft.Text("Cliente", weight=ft.FontWeight.BOLD)),
             ft.DataColumn(ft.Text("Vendedor", weight=ft.FontWeight.BOLD)),
+            ft.DataColumn(ft.Text("Reloj", weight=ft.FontWeight.BOLD)),  # ← NUEVA COLUMNA
             ft.DataColumn(ft.Text("Acciones", weight=ft.FontWeight.BOLD)),
         ],
         rows=[],
@@ -481,12 +501,17 @@ def main(page: ft.Page):
             ft.dropdown.Option(key=str(u.id_usuario), text=u.nombre)
             for u in repo_usuarios.leer_todos()
         ]
+        dd_reloj.options = [  # ← NUEVO
+            ft.dropdown.Option(key=str(r.id_reloj), text=f"{r.marca} {r.modelo}")
+            for r in repo_relojes.leer_todos()
+        ]
         page.update()
 
     def limpiar_venta():
         txt_vent_total.value = ""
         dd_cliente.value = None
         dd_usuario.value = None
+        dd_reloj.value = None  # ← NUEVO
         venta_editando[0] = None
         lbl_vent_estado.value = ""
         lbl_vent_estado.color = ft.Colors.GREEN_700
@@ -496,16 +521,13 @@ def main(page: ft.Page):
         ventas = repo_ventas.leer_todos()
         tabla_ventas.rows = []
 
-        # Para mostrar nombres en lugar de IDs
-        clientes_dict = {c.id_cliente: c.nombre for c in repo_clientes.leer_todos()}
-        usuarios_dict = {u.id_usuario: u.nombre for u in repo_usuarios.leer_todos()}
-
         for v in ventas:
             def editar(e, v=v):
                 venta_editando[0] = v
                 txt_vent_total.value = str(v.total)
                 dd_cliente.value = str(v.id_cliente)
                 dd_usuario.value = str(v.id_usuario)
+                dd_reloj.value = str(v.id_reloj)  # ← NUEVO
                 lbl_vent_estado.value = f"✏️ Editando venta #{v.id_venta}"
                 lbl_vent_estado.color = ft.Colors.BLUE_700
                 page.update()
@@ -521,8 +543,10 @@ def main(page: ft.Page):
                     lbl_vent_estado.color = ft.Colors.RED_700
                     page.update()
 
-            nombre_cliente = clientes_dict.get(v.id_cliente, "Desconocido")
-            nombre_usuario = usuarios_dict.get(v.id_usuario, "Desconocido")
+            # Usamos los nombres que ya vienen del repositorio (asignados en leer_todos)
+            nombre_cliente = getattr(v, 'nombre_cliente', 'Desconocido')
+            nombre_usuario = getattr(v, 'nombre_usuario', 'Desconocido')
+            nombre_reloj = getattr(v, 'nombre_reloj', 'Desconocido')
 
             tabla_ventas.rows.append(
                 ft.DataRow(cells=[
@@ -531,6 +555,7 @@ def main(page: ft.Page):
                     ft.DataCell(ft.Text(v.fecha.strftime("%d/%m/%Y %H:%M"))),
                     ft.DataCell(ft.Text(nombre_cliente)),
                     ft.DataCell(ft.Text(nombre_usuario)),
+                    ft.DataCell(ft.Text(nombre_reloj)),  # ← NUEVA CELDA
                     ft.DataCell(ft.Row([
                         ft.IconButton(icon=ft.Icons.EDIT, icon_color=ft.Colors.BLUE, on_click=editar),
                         ft.IconButton(icon=ft.Icons.DELETE, icon_color=ft.Colors.RED, on_click=borrar),
@@ -540,7 +565,8 @@ def main(page: ft.Page):
         page.update()
 
     def guardar_venta(e):
-        if not txt_vent_total.value or not dd_cliente.value or not dd_usuario.value:
+        # Validar que todos los campos estén llenos
+        if not txt_vent_total.value or not dd_cliente.value or not dd_usuario.value or not dd_reloj.value:
             lbl_vent_estado.value = "❌ Todos los campos son obligatorios."
             lbl_vent_estado.color = ft.Colors.RED_700
             page.update()
@@ -555,6 +581,7 @@ def main(page: ft.Page):
 
         id_cliente = int(dd_cliente.value)
         id_usuario = int(dd_usuario.value)
+        id_reloj = int(dd_reloj.value)  # ← NUEVO
         fecha_actual = datetime.now()
 
         try:
@@ -562,6 +589,7 @@ def main(page: ft.Page):
                 nueva = Venta(
                     id_cliente=id_cliente,
                     id_usuario=id_usuario,
+                    id_reloj=id_reloj,  # ← NUEVO
                     fecha=fecha_actual,
                     total=total
                 )
@@ -571,11 +599,17 @@ def main(page: ft.Page):
                 v = venta_editando[0]
                 v.id_cliente = id_cliente
                 v.id_usuario = id_usuario
+                v.id_reloj = id_reloj  # ← NUEVO
                 v.total = total
                 # La fecha no se actualiza en la edición (se mantiene la original)
                 repo_ventas.actualizar(v)
                 lbl_vent_estado.value = f"✅ Venta #{v.id_venta} actualizada."
             lbl_vent_estado.color = ft.Colors.GREEN_700
+        except ClaveForaneaInvalidaError as ex:
+            lbl_vent_estado.value = f"❌ {ex}"
+            lbl_vent_estado.color = ft.Colors.RED_700
+            page.update()
+            return
         except Exception as ex:
             lbl_vent_estado.value = f"❌ {ex}"
             lbl_vent_estado.color = ft.Colors.RED_700
@@ -589,8 +623,9 @@ def main(page: ft.Page):
         content=ft.Column([
             ft.Container(
                 content=ft.Column([
-                    ft.Text("💰 Ventas — 2 Llaves Foráneas (Cliente y Vendedor)", size=16, weight=ft.FontWeight.BOLD),
-                    ft.Row([txt_vent_total, dd_cliente, dd_usuario]),
+                    ft.Text("💰 Ventas — 3 Llaves Foráneas (Cliente, Vendedor y Reloj)", size=16, weight=ft.FontWeight.BOLD),
+                    ft.Row([txt_vent_total]),
+                    ft.Row([dd_cliente, dd_usuario, dd_reloj]),  # ← INCLUYE dd_reloj
                     ft.Row([
                         ft.Button("💾 Guardar", style=ft.ButtonStyle(bgcolor=ft.Colors.BLUE_700, color=ft.Colors.WHITE), on_click=guardar_venta),
                         ft.OutlinedButton("🔄 Limpiar", on_click=lambda e: limpiar_venta()),
@@ -617,40 +652,39 @@ def main(page: ft.Page):
     # TÍTULO Y PESTAÑAS
     # ====================================================
     titulo = ft.Text(
-        "⌚ POS Hware — Gestión de Ventas (2 Llaves Foráneas)",
+        "⌚ POS Hware — Gestión de Ventas (3 Llaves Foráneas)",
         size=22,
         weight=ft.FontWeight.BOLD,
         color=ft.Colors.BLUE_900
     )
 
-
     tabs = ft.Tabs(
-    length=4,
-    selected_index=0,
-    expand=True,
-    content=ft.Column(
+        length=4,
+        selected_index=0,
         expand=True,
-        controls=[
-            ft.TabBar(
-                tabs=[
-                    ft.Tab(label=ft.Text("👤 Clientes")),
-                    ft.Tab(label=ft.Text("⌚ Relojes")),
-                    ft.Tab(label=ft.Text("👥 Usuarios")),
-                    ft.Tab(label=ft.Text("💰 Ventas")),
-                ],
-            ),
-            ft.TabBarView(
-                expand=True,
-                controls=[
-                    tab_clientes,
-                    tab_relojes,
-                    tab_usuarios,
-                    tab_ventas,
-                ],
-            ),
-        ],
-    ),
-)
+        content=ft.Column(
+            expand=True,
+            controls=[
+                ft.TabBar(
+                    tabs=[
+                        ft.Tab(label=ft.Text("👤 Clientes")),
+                        ft.Tab(label=ft.Text("⌚ Relojes")),
+                        ft.Tab(label=ft.Text("👥 Usuarios")),
+                        ft.Tab(label=ft.Text("💰 Ventas")),
+                    ],
+                ),
+                ft.TabBarView(
+                    expand=True,
+                    controls=[
+                        tab_clientes,
+                        tab_relojes,
+                        tab_usuarios,
+                        tab_ventas,
+                    ],
+                ),
+            ],
+        ),
+    )
 
     page.add(titulo, tabs)
 
